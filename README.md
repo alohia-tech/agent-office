@@ -1,8 +1,15 @@
 # Agent Office
 
-Three AI agents (Support, Content, Researcher) share one task board. You give
-them tasks on a web page, they write drafts, and nothing leaves your computer
-until you approve it.
+**Your own AI team, in a 3D office you can watch.**
+
+![Agent Office: Support and Researcher at their desks with drafts waiting, Content in the cinema](docs/thumbnail.png)
+
+Give a task to Support, Content or Researcher and watch the agent walk to its
+desk, write a draft and hand it to you. When there's nothing to do, it heads
+to the cinema. You read, edit, approve or reject every draft, and no reply is
+sent or passed to another tool until you approve it.
+
+Runs on your computer with Claude or Gemini. Try it in demo mode with no API key.
 
 What you get:
 - **Office (3D):** an isometric office with a room per team. Agents sit at
