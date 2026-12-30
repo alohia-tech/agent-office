@@ -1,0 +1,7 @@
+# Your data and secrets: never share or commit these
+office.db
+gmail_credentials.json
+gmail_token.json
+.env
+.venv/
+__pycache__/

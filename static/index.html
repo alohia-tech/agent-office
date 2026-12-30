@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Office</title>
+<!-- Tells the browser where to load Three.js from (only the 3D tab needs it). -->
+<script type="importmap">
+{ "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.module.js"
+} }
+</script>
+<style>
+  /* Colours for each status. Change these to restyle the office. */
+  :root {
+    --idle: #e5e7eb;  --idle-text: #374151;
+    --working: #fde68a; --working-text: #78350f;
+    --draft: #bbf7d0;  --draft-text: #14532d;
+    --bg: #f8fafc; --card: #ffffff; --line: #e2e8f0; --muted: #64748b;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, sans-serif; background: var(--bg); color: #0f172a; }
+  header { padding: 14px 24px; background: #0f172a; color: white; display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+  header h1 { margin: 0; font-size: 20px; }
+  .mode { font-size: 12px; padding: 3px 8px; border-radius: 999px; background: #334155; }
+  main { max-width: 1200px; margin: 0 auto; padding: 20px 24px; }
+
+  .counters { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 16px; }
+  .counter { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+  .counter b { display: block; font-size: 26px; }
+  .counter span { font-size: 13px; color: var(--muted); }
+
+  nav.tabs { display: flex; gap: 6px; margin-bottom: 16px; flex-wrap: wrap; }
+  nav.tabs button { background: var(--card); color: #0f172a; border: 1px solid var(--line); }
+  nav.tabs button.active { background: #0f172a; color: white; }
+  .badge { background: #dc2626; color: white; border-radius: 999px; padding: 0 7px; font-size: 12px; margin-left: 4px; }
+  .tab { display: none; }
+  .tab.active { display: block; }
+
+  /* 3D office */
+  #office3d { position: relative; height: 520px; border-radius: 14px; overflow: hidden; border: 1px solid var(--line); background: #e8eef5; }
+  #office3d canvas { display: block; }
+  .office-overlay { position: absolute; inset: 0; pointer-events: none; }
+  .office-overlay > div { position: absolute; left: 0; top: 0; white-space: nowrap; }
+  .room-tag { font-size: 12px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: #334155; }
+  .agent-tag { background: white; border-radius: 10px; padding: 4px 8px; font-size: 12px; box-shadow: 0 2px 6px rgba(0,0,0,.15); max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+  .agent-tag b { margin-right: 6px; }
+  .agent-tag[data-status="working"] { border: 2px solid #f59e0b; }
+  .agent-tag[data-status="draft_ready"] { border: 2px solid #22c55e; }
+  #office3d-msg { padding: 40px; color: var(--muted); }
+
+  /* 2D desks */
+  .desks { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+  .desk { border-radius: 14px; padding: 16px; border: 1px solid var(--line); transition: background .4s; }
+  .desk.idle { background: var(--idle); color: var(--idle-text); }
+  .desk.working { background: var(--working); color: var(--working-text); }
+  .desk.draft_ready { background: var(--draft); color: var(--draft-text); }
+  .desk h2 { margin: 0 0 2px; font-size: 18px; }
+  .desk .team { font-size: 12px; opacity: .75; }
+  .bubble { margin-top: 10px; background: rgba(255,255,255,.7); border-radius: 10px; padding: 8px 10px; font-size: 14px; }
+  .desk .status { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; margin: 10px 0; }
+  .working .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: currentColor; animation: pulse 1s infinite; margin-right: 6px; }
+  @keyframes pulse { 50% { opacity: .2; } }
+
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin-top: 16px; }
+  section h3 { margin-top: 0; }
+  form { display: flex; gap: 10px; flex-wrap: wrap; }
+  select, textarea, input, button { font: inherit; }
+  select, textarea, input { border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
+  textarea { width: 100%; min-height: 70px; }
+  form textarea { flex: 1; min-width: 240px; width: auto; }
+  button { border: 0; border-radius: 8px; padding: 7px 13px; background: #0f172a; color: white; cursor: pointer; }
+  button.approve { background: #15803d; }
+  button.reject { background: #b91c1c; }
+  button.light { background: #e2e8f0; color: #0f172a; }
+  .card { border-top: 1px solid var(--line); padding: 14px 0; }
+  .card:first-child { border-top: 0; }
+  .card .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+  .card pre { white-space: pre-wrap; font-family: inherit; background: var(--bg); padding: 10px; border-radius: 8px; margin: 8px 0; }
+  .meta { font-size: 12px; color: var(--muted); }
+  .pill { display: inline-block; font-size: 11px; padding: 1px 8px; border-radius: 999px; background: var(--line); margin-left: 6px; }
+  .pill.approved { background: var(--draft); } .pill.rejected { background: #fecaca; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  td, th { text-align: left; padding: 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .empty { color: var(--muted); font-size: 14px; }
+  .error { color: #b91c1c; font-size: 14px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Agent Office</h1>
+  <span class="mode" id="mode">connecting...</span>
+</header>
+
+<main>
+  <div class="counters">
+    <div class="counter"><b id="c-agents">-</b><span>Agents</span></div>
+    <div class="counter"><b id="c-working">-</b><span>Working now</span></div>
+    <div class="counter"><b id="c-idle">-</b><span>Idle</span></div>
+    <div class="counter"><b id="c-drafts">-</b><span>Drafts for you</span></div>
+  </div>
+
+  <nav class="tabs">
+    <button data-tab="office" class="active">Office (3D)</button>
+    <button data-tab="desks">Desks (2D)</button>
+    <button data-tab="approvals">Approvals <span class="badge" id="badge" hidden></span></button>
+    <button data-tab="history">History</button>
+    <button data-tab="usage">Usage &amp; tools</button>
+  </nav>
+
+  <div class="tab active" id="tab-office">
+    <div id="office3d"><div id="office3d-msg">Loading the 3D office...</div></div>
+    <p class="meta">Scroll to zoom. Grey = idle (in the cinema), yellow = working, green = draft waiting for you.</p>
+  </div>
+
+  <div class="tab" id="tab-desks"><div class="desks" id="desks"></div></div>
+
+  <div class="tab" id="tab-approvals">
+    <section style="margin-top:0">
+      <h3>Drafts waiting for you</h3>
+      <p class="meta">Read, edit if you like, then approve or reject. Approving runs only the tools you switched on (see Usage &amp; tools).</p>
+      <div id="approvals"></div>
+    </section>
+  </div>
+
+  <div class="tab" id="tab-history">
+    <section style="margin-top:0"><h3>Approved and rejected</h3><div id="history"></div></section>
+    <section><h3>All tasks</h3>
+      <table><thead><tr><th>#</th><th>Agent</th><th>Task</th><th>Status</th></tr></thead><tbody id="tasks"></tbody></table>
+    </section>
+  </div>
+
+  <div class="tab" id="tab-usage">
+    <section style="margin-top:0"><h3>Usage</h3>
+      <table><thead><tr><th>Agent</th><th>Tasks</th><th>Input tokens</th><th>Output tokens</th></tr></thead><tbody id="usage"></tbody></table>
+      <p class="meta">Demo mode uses no tokens, so these stay at 0 until you go live.</p>
+    </section>
+    <section><h3>Tools</h3><table><tbody id="tools"></tbody></table>
+      <p class="meta">Tools run only after you approve a draft. Switch them on with environment variables (see README).</p>
+    </section>
+  </div>
+
+  <section>
+    <h3>Give an agent a task</h3>
+    <form id="task-form">
+      <select id="agent"></select>
+      <textarea id="input" placeholder="e.g. A customer says their order #1042 arrived damaged" required></textarea>
+      <input id="email" type="email" placeholder="Customer email (optional, Support only)">
+      <button type="submit">Add task</button>
+    </form>
+    <div class="error" id="form-error"></div>
+  </section>
+</main>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

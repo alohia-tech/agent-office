@@ -1,0 +1,3 @@
+# Only needed if you turn on the Gmail tool (GMAIL_TOOL=draft or send).
+google-api-python-client>=2.100
+google-auth-oauthlib>=1.2
