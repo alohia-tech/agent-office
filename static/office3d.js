@@ -79,6 +79,7 @@ export function createOffice(container, opts = {}) {
   const figures = {};                // agent key -> { figure, monitor, tag }
   const labels = [];                 // room name tags: { el, pos }
   let layoutKey = "";
+  let bounds = null;                 // the floor area in use, so the camera can fit it
 
   function label(text, className) {
     const el = document.createElement("div");
@@ -94,8 +95,14 @@ export function createOffice(container, opts = {}) {
     labels.length = 0;
     for (const k of Object.keys(figures)) delete figures[k];
 
-    const ground = box(80, 0.2, 60, COLORS.floor);
-    ground.position.y = -0.15;
+    // The floor area the rooms and cinema cover.
+    const areas = [...layout.rooms, layout.cinema];
+    bounds = {
+      x0: Math.min(...areas.map(a => a.x - a.w / 2)), x1: Math.max(...areas.map(a => a.x + a.w / 2)),
+      z0: Math.min(...areas.map(a => a.z - a.d / 2)), z1: Math.max(...areas.map(a => a.z + a.d / 2)),
+    };
+    const ground = box(bounds.x1 - bounds.x0 + 3, 0.2, bounds.z1 - bounds.z0 + 3, COLORS.floor);
+    ground.position.set((bounds.x0 + bounds.x1) / 2, -0.15, (bounds.z0 + bounds.z1) / 2);
     world.add(ground);
 
     layout.rooms.forEach((r, i) => {
@@ -116,7 +123,7 @@ export function createOffice(container, opts = {}) {
     const screen = box(c.w * 0.6, 2.2, 0.1, COLORS.screen, { emissive: COLORS.screen, emissiveIntensity: 0.6 });
     screen.position.set(c.x, 1.6, c.z + c.d / 2);
     world.add(cfloor, screen);
-    labels.push({ el: label("Cinema (idle agents)", "room-tag"), pos: new THREE.Vector3(c.x, 3.2, c.z + c.d / 2) });
+    labels.push({ el: label("Cinema (idle agents)", "room-tag"), pos: new THREE.Vector3(c.x, 0, c.z + c.d / 2 + 1.5) });
 
     for (const a of layout.agents) {
       // Desk with a monitor; the monitor lights up while the agent works.
@@ -143,6 +150,7 @@ export function createOffice(container, opts = {}) {
     if (key !== layoutKey) {
       buildWorld(layout);
       layoutKey = key;
+      resize();
     }
     for (const a of layout.agents) {
       const f = figures[a.key];
@@ -160,11 +168,28 @@ export function createOffice(container, opts = {}) {
     }
   }
 
+  // Fit the whole office in the view, then apply the user's scroll zoom.
   function resize() {
     const w = container.clientWidth || 800, h = container.clientHeight || 500;
-    const view = 14 / zoom, aspect = w / h;
-    camera.left = -view * aspect; camera.right = view * aspect;
-    camera.top = view; camera.bottom = -view;
+    let cx = 0, cy = 0, view = 14;   // view = half the visible height, in metres
+    if (bounds) {
+      camera.updateMatrixWorld();
+      const xs = [], ys = [], v = new THREE.Vector3();
+      for (const x of [bounds.x0 - 1.5, bounds.x1 + 1.5])
+        for (const z of [bounds.z0 - 1.5, bounds.z1 + 1.5])
+          for (const y of [0, 2]) {
+            v.set(x, y, z).applyMatrix4(camera.matrixWorldInverse);
+            xs.push(v.x); ys.push(v.y);
+          }
+      const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+      cx = (x0 + x1) / 2; cy = (y0 + y1) / 2;
+      const pad = 16;                // pixels kept free on every side
+      view = Math.max((y1 - y0) / 2 * h / (h - 2 * pad), (x1 - x0) / 2 * h / Math.max(w - 2 * pad, 1));
+    }
+    view /= zoom;
+    const half = view * w / h;
+    camera.left = cx - half; camera.right = cx + half;
+    camera.top = cy + view; camera.bottom = cy - view;
     camera.updateProjectionMatrix();
     renderer.setSize(w, h);
   }
@@ -177,14 +202,43 @@ export function createOffice(container, opts = {}) {
   }, { passive: false });
 
   const tmp = new THREE.Vector3();
-  function place(el, pos) {
-    tmp.copy(pos).project(camera);
+  const GAP = 4;  // pixels between tags
+
+  // Put each tag above its 3D point. Tags that would overlap move up to the
+  // next free spot, or down if there is no room left above.
+  function placeTags(items) {
     const w = container.clientWidth || 800, h = container.clientHeight || 500;
-    el.style.transform = `translate(-50%, -100%) translate(${(tmp.x + 1) / 2 * w}px, ${(1 - tmp.y) / 2 * h}px)`;
+    const placed = [];
+    for (const it of items) {
+      tmp.copy(it.pos).project(camera);
+      it.x = (tmp.x + 1) / 2 * w;
+      it.y = (1 - tmp.y) / 2 * h;
+      it.w = it.el.offsetWidth || 0;
+      it.h = it.el.offsetHeight || 0;
+    }
+    // Agent tags get first pick, front of the office first; room names fit around them.
+    items.sort((a, b) => (a.room - b.room) || (b.y - a.y));
+    for (const it of items) {
+      const inView = it.x >= 0 && it.x <= w && it.y >= 0 && it.y <= h;
+      let left = it.x - it.w / 2;
+      if (inView) left = Math.max(GAP, Math.min(left, w - it.w - GAP));
+      const hit = (top) => placed.find(p => left < p.left + p.w + GAP && left + it.w + GAP > p.left
+                                         && top < p.top + p.h + GAP && top + it.h + GAP > p.top);
+      const start = inView ? Math.max(GAP, it.y - it.h) : it.y - it.h;
+      let top = start, other;
+      while ((other = hit(top))) top = other.top - it.h - GAP - 0.5;
+      if (inView && top < 0) {
+        top = start;
+        while ((other = hit(top))) top = other.top + other.h + GAP + 0.5;
+      }
+      placed.push({ left, top, w: it.w, h: it.h });
+      it.el.style.transform = `translate(${left}px, ${top}px)`;
+    }
   }
 
   function frame(t = 0) {
     camera.updateMatrixWorld();  // so the floating tags line up with the 3D figures
+    const tags = labels.map(l => ({ el: l.el, pos: l.pos, room: 1 }));
     for (const f of Object.values(figures)) {
       // Walk a little closer to the target each frame (smooth movement).
       const p = f.figure.position;
@@ -192,9 +246,9 @@ export function createOffice(container, opts = {}) {
       p.z += (f.target.z - p.z) * 0.06;
       // Working agents bob as they type.
       p.y = f.status === "working" ? Math.abs(Math.sin(t / 180)) * 0.08 : 0;
-      place(f.tag, new THREE.Vector3(p.x, 2.1, p.z));
+      tags.push({ el: f.tag, pos: new THREE.Vector3(p.x, 2.1, p.z), room: 0 });
     }
-    for (const l of labels) place(l.el, l.pos);
+    placeTags(tags);
     renderer.render(scene, camera);
   }
 
